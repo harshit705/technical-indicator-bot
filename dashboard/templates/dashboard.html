@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Technical Indicator Bot - Dashboard</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@3.9.1/dist/chart.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+</head>
+<body>
+    <div class="container">
+        <!-- Header -->
+        <header class="header">
+            <div class="header-content">
+                <h1 class="title">📈 Technical Indicator Bot</h1>
+                <p class="subtitle">Real-time Stock Analysis & Trading Signals</p>
+            </div>
+            <div class="health-status" id="healthStatus">
+                <span id="statusIndicator" class="status-dot"></span>
+                <span id="statusText">Connecting...</span>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <!-- Stock Selector -->
+            <section class="section">
+                <div class="section-header">
+                    <h2>📊 Stock Selection</h2>
+                </div>
+                <div class="stock-selector">
+                    <select id="stockSelect" class="select-input">
+                        {% for stock in stocks %}
+                            <option value="{{ stock }}" {% if stock == default_stock %}selected{% endif %}>
+                                {{ stock }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                    <button id="loadBtn" class="btn btn-primary">Load Data</button>
+                    <button id="refreshBtn" class="btn btn-secondary">Auto Refresh</button>
+                </div>
+            </section>
+
+            <!-- Loading Indicator -->
+            <div id="loadingIndicator" class="loading" style="display: none;">
+                <div class="spinner"></div>
+                <p>Loading data...</p>
+            </div>
+
+            <!-- Error Message -->
+            <div id="errorMessage" class="error-message" style="display: none;"></div>
+
+            <!-- Stock Info Card -->
+            <section class="section" id="stockInfoSection" style="display: none;">
+                <div class="card">
+                    <div class="card-header">
+                        <h3 id="stockSymbol" class="stock-symbol">---</h3>
+                        <div class="last-updated">
+                            Last updated: <span id="lastUpdated">---</span>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="info-grid">
+                            <div class="info-item">
+                                <label>Current Price</label>
+                                <div class="value" id="currentPrice">---</div>
+                            </div>
+                            <div class="info-item">
+                                <label>Volume</label>
+                                <div class="value" id="currentVolume">---</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Indicators Card -->
+            <section class="section" id="indicatorsSection" style="display: none;">
+                <div class="section-header">
+                    <h2>📌 Technical Indicators</h2>
+                </div>
+                <div class="indicators-grid">
+                    <div class="indicator-card">
+                        <h4>RSI (Relative Strength Index)</h4>
+                        <div class="indicator-value" id="rsiValue">---</div>
+                        <div class="indicator-bar">
+                            <div class="indicator-fill" id="rsiFill"></div>
+                        </div>
+                        <div class="indicator-labels">
+                            <span>Oversold (30)</span>
+                            <span>Neutral (50)</span>
+                            <span>Overbought (70)</span>
+                        </div>
+                    </div>
+
+                    <div class="indicator-card">
+                        <h4>EMA Crossover</h4>
+                        <div class="ema-values">
+                            <div>EMA 20: <span id="ema20Value">---</span></div>
+                            <div>EMA 50: <span id="ema50Value">---</span></div>
+                        </div>
+                        <div class="indicator-status" id="emaStatus">---</div>
+                    </div>
+
+                    <div class="indicator-card">
+                        <h4>MACD</h4>
+                        <div class="macd-values">
+                            <div>MACD: <span id="macdValue">---</span></div>
+                            <div>Signal: <span id="macdSignalValue">---</span></div>
+                        </div>
+                        <div class="indicator-status" id="macdStatus">---</div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Signals Section -->
+            <section class="section" id="signalsSection" style="display: none;">
+                <div class="section-header">
+                    <h2>🎯 Trading Signals</h2>
+                </div>
+                
+                <!-- Rule-Based Signal -->
+                <div class="signal-card">
+                    <div class="signal-header">
+                        <h3>Rule-Based Signal</h3>
+                        <div class="signal-badge" id="ruleSignalBadge">---</div>
+                    </div>
+                    <div class="signal-body">
+                        <div class="signal-score">
+                            <div>Buy Score: <span id="buyScore">0</span></div>
+                            <div>Sell Score: <span id="sellScore">0</span></div>
+                        </div>
+                        <div class="signal-reasons" id="signalReasons">
+                            <!-- Reasons will be populated here -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- AI Signal -->
+                <div class="signal-card" id="aiSignalCard" style="display: none;">
+                    <div class="signal-header">
+                        <h3>AI Prediction</h3>
+                        <div class="signal-badge" id="aiSignalBadge">---</div>
+                    </div>
+                    <div class="signal-body">
+                        <div class="confidence">
+                            <label>Confidence:</label>
+                            <div class="confidence-bar">
+                                <div class="confidence-fill" id="aiConfidenceFill"></div>
+                            </div>
+                            <span id="aiConfidenceText">0%</span>
+                        </div>
+                        <div class="probabilities" id="aiProbabilities">
+                            <!-- Probabilities will be populated here -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Final Signal -->
+                <div class="signal-card final-signal">
+                    <div class="signal-header">
+                        <h3>📡 Final Signal</h3>
+                        <div class="signal-badge large" id="finalSignalBadge">---</div>
+                    </div>
+                    <div class="signal-body">
+                        <div class="final-confidence">
+                            <label>Combined Confidence:</label>
+                            <div class="confidence-bar">
+                                <div class="confidence-fill" id="finalConfidenceFill"></div>
+                            </div>
+                            <span id="finalConfidenceText">0%</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Chart Section -->
+            <section class="section" id="chartSection" style="display: none;">
+                <div class="section-header">
+                    <h2>📊 Price & Indicators Chart</h2>
+                </div>
+                <div class="chart-container">
+                    <canvas id="priceChart"></canvas>
+                </div>
+            </section>
+
+            <!-- Model Info Section -->
+            <section class="section" id="modelInfoSection" style="display: none;">
+                <div class="section-header">
+                    <h2>🤖 AI Model Information</h2>
+                </div>
+                <div class="model-info">
+                    <div class="info-item">
+                        <label>Model Status:</label>
+                        <div id="modelStatus">Not Trained</div>
+                    </div>
+                    <div class="info-item">
+                        <label>Features Used:</label>
+                        <div id="modelFeatures">---</div>
+                    </div>
+                    <div class="info-item">
+                        <label>Feature Importance:</label>
+                        <div id="featureImportance">---</div>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <!-- Footer -->
+        <footer class="footer">
+            <p>Technical Indicator Bot v1.0 | Data Source: Yahoo Finance</p>
+            <p>Disclaimer: This bot is for educational purposes only. Not financial advice.</p>
+        </footer>
+    </div>
+
+    <!-- JavaScript -->
+    <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+</body>
+</html>

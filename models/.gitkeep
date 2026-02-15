@@ -1,0 +1,2 @@
+# This directory stores trained AI models
+# trained_model.pkl will be created here after running: python ai/train.py

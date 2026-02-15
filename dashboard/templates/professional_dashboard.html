@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Professional Trading Analytics Platform</title>
+    <link rel="stylesheet" href="/static/css/professional.css">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.9.1/chart.min.js"></script>
+</head>
+<body>
+    <!-- Header -->
+    <header class="header">
+        <div class="header-container">
+            <div class="logo">
+                <i class="fas fa-chart-line"></i>
+                <h1>Trading Analytics Platform</h1>
+            </div>
+            <div class="header-controls">
+                <button id="themeToggle" class="btn-icon" title="Toggle theme">
+                    <i class="fas fa-moon"></i>
+                </button>
+                <div class="status-badge" id="systemStatus">
+                    <span class="status-dot" id="statusDot"></span>
+                    <span id="statusText">Healthy</span>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <div class="container">
+        <!-- Top Metrics -->
+        <section class="metrics-section">
+            <div class="metric-card">
+                <div class="metric-label">Price</div>
+                <div class="metric-value" id="currentPrice">₹0.00</div>
+                <div class="metric-change" id="priceChange">+0.00%</div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-label">Signal Strength</div>
+                <div class="metric-value" id="signalStrength">0%</div>
+                <div class="metric-label-small" id="signalType">HOLD</div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-label">Win Rate</div>
+                <div class="metric-value" id="winRate">00%</div>
+                <div class="metric-label-small">Backtest</div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-label">Sharpe Ratio</div>
+                <div class="metric-value" id="sharpeRatio">0.00</div>
+                <div class="metric-label-small">Risk-Adj Return</div>
+            </div>
+        </section>
+
+        <!-- Charts & Analysis -->
+        <section class="charts-section">
+            <!-- Price Chart with Indicators -->
+            <div class="chart-container">
+                <div class="chart-header">
+                    <h3>Price Analysis</h3>
+                    <div class="chart-controls">
+                        <select id="timeframeSelect" class="select-control">
+                            <option value="1d">Daily</option>
+                            <option value="1h">Hourly</option>
+                            <option value="15m">15 Min</option>
+                        </select>
+                    </div>
+                </div>
+                <canvas id="priceChart"></canvas>
+                <div class="chart-legend" id="chartLegend"></div>
+            </div>
+
+            <!-- Gauge: Signal Confidence -->
+            <div class="gauge-container">
+                <h3>Signal Confidence</h3>
+                <div class="gauge">
+                    <canvas id="confidenceGauge"></canvas>
+                    <div class="gauge-label" id="gaugeLabel">50%</div>
+                </div>
+                <div class="confidence-breakdown">
+                    <div class="confidence-item">
+                        <span>EMA Trend</span>
+                        <div class="bar" id="bar-ema"></div>
+                    </div>
+                    <div class="confidence-item">
+                        <span>MACD</span>
+                        <div class="bar" id="bar-macd"></div>
+                    </div>
+                    <div class="confidence-item">
+                        <span>RSI</span>
+                        <div class="bar" id="bar-rsi"></div>
+                    </div>
+                    <div class="confidence-item">
+                        <span>Volume</span>
+                        <div class="bar" id="bar-volume"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Risk & Trade Analysis -->
+        <section class="analysis-section">
+            <!-- Risk Metrics -->
+            <div class="panel risk-panel">
+                <h3><i class="fas fa-shield"></i> Risk Metrics</h3>
+                <div class="risk-metric">
+                    <label>Max Drawdown</label>
+                    <span id="maxDrawdown">0.00%</span>
+                </div>
+                <div class="risk-metric">
+                    <label>Current Drawdown</label>
+                    <span id="currentDrawdown">0.00%</span>
+                </div>
+                <div class="risk-metric">
+                    <label>Sortino Ratio</label>
+                    <span id="sortinoRatio">0.00</span>
+                </div>
+                <div class="risk-metric">
+                    <label>CAGR</label>
+                    <span id="cagr">0.00%</span>
+                </div>
+            </div>
+
+            <!-- Signal Details -->
+            <div class="panel signal-panel">
+                <h3><i class="fas fa-signal"></i> Signal Analysis</h3>
+                <div class="signal-detail">
+                    <div class="signal-badge" id="currentSignal">HOLD</div>
+                    <div class="signal-info">
+                        <p id="signalMessage">Analyzing market data...</p>
+                        <ul id="signalReasons" class="signal-reasons">
+                            <li>Waiting for data</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="inline-metrics">
+                    <div>
+                        <span>Risk/Reward:</span>
+                        <strong id="riskRewardRatio">0.00</strong>
+                    </div>
+                    <div>
+                        <span>Confidence:</span>
+                        <strong id="confidence">0%</strong>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Trade Journal -->
+        <section class="journal-section">
+            <div class="section-header">
+                <h3><i class="fas fa-book"></i> Trade Journal</h3>
+                <button class="btn btn-primary" id="exportJournal">
+                    <i class="fas fa-download"></i> Export
+                </button>
+            </div>
+            <div class="table-wrapper">
+                <table class="trades-table">
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Type</th>
+                            <th>Price</th>
+                            <th>Qty</th>
+                            <th>P&L</th>
+                            <th>%</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tradesBody">
+                        <tr>
+                            <td colspan="6" class="text-center">No trades yet</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+
+    <!-- Toast Notifications -->
+    <div id="notificationContainer" class="notification-container"></div>
+
+    <!-- Scripts -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/axios/1.6.0/axios.min.js"></script>
+    <script src="/static/js/dashboard-pro.js"></script>
+</body>
+</html>
