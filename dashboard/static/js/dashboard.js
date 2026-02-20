@@ -84,11 +84,13 @@ function loadStockData(symbol) {
         })
         .then(data => {
             currentStock = symbol;
-            currentData = data;
-            
+            // Normalize backend response so UI code can safely access expected fields
+            const normalized = normalizeApiResponse(data);
+            currentData = normalized;
+
             loading.style.display = 'none';
-            updateUI(data);
-            updateCharts(data);
+            updateUI(normalized);
+            updateCharts(normalized);
         })
         .catch(error => {
             console.error('Error loading data:', error);
@@ -132,6 +134,63 @@ function loadModelInfo() {
 // UI Updates
 // ============================================
 
+// Normalize API responses to support multiple backend shapes
+function normalizeApiResponse(data) {
+    if (!data) return {};
+
+    // Support responses that use either `latest_indicators` (old) or `indicators`/`chart` (backend)
+    const srcIndicators = data.latest_indicators || data.indicators || {};
+    const chart = data.chart || data.chart_data || {};
+
+    const close = srcIndicators.close ?? data.latest_price ?? (chart.close && chart.close.length ? chart.close[chart.close.length - 1] : null) ?? null;
+    const volume = srcIndicators.volume ?? data.latest_volume ?? (chart.volume && chart.volume.length ? chart.volume[chart.volume.length - 1] : null) ?? null;
+
+    // Professional/Rule based signal mapping
+    const pro = data.professional_signal || (data.signal_details && data.signal_details.rule_based) || null;
+
+    // AI signal mapping
+    const ai = data.ai_signal || (data.signal_details && data.signal_details.ai) || null;
+
+    // Final signal mapping: backend may return top-level `signal` object or `final_signal`
+    let finalSignal = data.final_signal || null;
+    if (!finalSignal && data.signal) {
+        if (typeof data.signal === 'object') {
+            finalSignal = { signal: data.signal.type || data.signal.signal || data.signal, confidence: data.signal.confidence ?? 0 };
+        } else {
+            finalSignal = { signal: data.signal, confidence: 0 };
+        }
+    }
+
+    return {
+        symbol: data.symbol || data.ticker || null,
+        timestamp: data.timestamp || data.timestamp_iso || new Date().toISOString(),
+        latest_indicators: {
+            close: close,
+            volume: volume,
+            rsi: srcIndicators.rsi ?? null,
+            ema_20: srcIndicators.ema_20 ?? srcIndicators.ema20 ?? null,
+            ema_50: srcIndicators.ema_50 ?? srcIndicators.ema50 ?? null,
+            macd: srcIndicators.macd ?? null,
+            macd_signal: srcIndicators.macd_signal ?? null,
+        },
+        professional_signal: pro,
+        risk_management: data.risk_management || null,
+        position_sizing: data.position_sizing || null,
+        ai_signal: ai,
+        final_signal: finalSignal,
+        chart_data: {
+            dates: chart.dates || [],
+            close: chart.close || [],
+            ema_20: chart.ema_20 || chart.ema20 || [],
+            ema_50: chart.ema_50 || chart.ema50 || [],
+            rsi: chart.rsi || [],
+            macd: chart.macd || [],
+            volume: chart.volume || [],
+            markers: chart.markers || []
+        }
+    };
+}
+
 function updateUI(data) {
     // Show sections
     document.getElementById('stockInfoSection').style.display = 'block';
@@ -140,10 +199,12 @@ function updateUI(data) {
     document.getElementById('chartSection').style.display = 'block';
 
     // Update stock info
-    document.getElementById('stockSymbol').textContent = data.symbol;
-    document.getElementById('lastUpdated').textContent = new Date(data.timestamp).toLocaleTimeString();
-    document.getElementById('currentPrice').textContent = `₹ ${data.latest_indicators.close.toFixed(2)}`;
-    document.getElementById('currentVolume').textContent = formatNumber(data.latest_indicators.volume);
+    document.getElementById('stockSymbol').textContent = data.symbol || 'N/A';
+    document.getElementById('lastUpdated').textContent = data.timestamp ? new Date(data.timestamp).toLocaleTimeString() : '--:--:--';
+    const priceVal = data.latest_indicators && data.latest_indicators.close;
+    document.getElementById('currentPrice').textContent = (priceVal !== null && priceVal !== undefined) ? `₹ ${Number(priceVal).toFixed(2)}` : '---';
+    const volVal = data.latest_indicators && data.latest_indicators.volume;
+    document.getElementById('currentVolume').textContent = (volVal !== null && volVal !== undefined) ? formatNumber(volVal) : '---';
 
     // Update indicators
     updateIndicators(data.latest_indicators);
@@ -264,8 +325,8 @@ function updateIndicators(indicators) {
 }
 
 function updateSignals(data) {
-    // Rule-based signal (safe access)
-    const ruleSignalObj = data.rule_based_signal || {};
+    // Rule-based signal (safe access) - support both normalized and legacy shapes
+    const ruleSignalObj = data.professional_signal || data.rule_based_signal || (data.signal_details && data.signal_details.rule_based) || {};
     const ruleSignal = ruleSignalObj.signal || 'N/A';
     updateSignalBadge('ruleSignalBadge', ruleSignal);
     document.getElementById('buyScore').textContent = ruleSignalObj.buy_score !== undefined ? ruleSignalObj.buy_score : '0';
@@ -279,10 +340,13 @@ function updateSignals(data) {
 
     // AI signal (safe access)
     const aiSignalObj = data.ai_signal || {};
-    if (aiSignalObj.signal && aiSignalObj.signal !== 'N/A') {
+    if (aiSignalObj && aiSignalObj.signal && aiSignalObj.signal !== 'N/A') {
         document.getElementById('aiSignalCard').style.display = 'block';
         updateSignalBadge('aiSignalBadge', aiSignalObj.signal);
-        const aiConfidence = (aiSignalObj.confidence * 100).toFixed(1);
+        // AI confidence may be 0-1 or 0-100 depending on backend; normalize to percentage
+        let aiConfRaw = Number(aiSignalObj.confidence) || 0;
+        let aiConfidence = aiConfRaw > 1 ? aiConfRaw : (aiConfRaw * 100);
+        aiConfidence = aiConfidence.toFixed(1);
         document.getElementById('aiConfidenceText').textContent = aiConfidence + '%';
         document.getElementById('aiConfidenceFill').style.width = aiConfidence + '%';
         // Update probabilities
@@ -310,7 +374,9 @@ function updateSignals(data) {
     const finalSignalObj = data.final_signal || {};
     const finalSignal = finalSignalObj.signal || 'N/A';
     updateSignalBadge('finalSignalBadge', finalSignal);
-    const finalConfidence = finalSignalObj.confidence !== undefined ? (finalSignalObj.confidence * 100).toFixed(1) : '0.0';
+    let finalConfRaw = Number(finalSignalObj.confidence) || 0;
+    let finalConfidence = finalConfRaw > 1 ? finalConfRaw : (finalConfRaw * 100);
+    finalConfidence = finalConfidence.toFixed(1);
     document.getElementById('finalConfidenceText').textContent = finalConfidence + '%';
     document.getElementById('finalConfidenceFill').style.width = finalConfidence + '%';
 }

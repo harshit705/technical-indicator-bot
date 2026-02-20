@@ -100,7 +100,19 @@ class RiskManager:
         atr: Optional[pd.Series] = None
     ) -> Optional[TradeLevels]:
         """
-        Calculate professional trade levels based on ATR
+        Calculate professional trade levels with proper directional logic
+        
+        For BUY signal:
+        - Entry: Current price
+        - Stop Loss: Below entry (entry - ATR multiple)
+        - Take Profit: Above entry (entry + ATR multiple)
+        - Risk: entry - stop_loss (absolute value)
+        
+        For SELL signal:
+        - Entry: Current price
+        - Stop Loss: Above entry (entry + ATR multiple)
+        - Take Profit: Below entry (entry - ATR multiple)
+        - Risk: stop_loss - entry (absolute value)
         
         Args:
             df: DataFrame with OHLCV data
@@ -109,49 +121,86 @@ class RiskManager:
             
         Returns:
             TradeLevels object with entry, stop loss, take profit, and risk metrics
-            Returns None if signal is 'HOLD'
+            Returns None if signal is 'HOLD' or data is invalid
         """
         try:
-            if signal == "HOLD" or df.empty:
+            # Validate input
+            if signal == "HOLD" or df.empty or len(df) < 2:
                 return None
 
-            # Get ATR
+            # Calculate or use provided ATR
             if atr is None:
                 atr = self.calculate_atr(df, self.atr_period)
 
-            atr_value = atr.iloc[-1]
+            atr_value = float(atr.iloc[-1])
             if pd.isna(atr_value) or atr_value <= 0:
-                logger.warning("ATR value invalid for trade level calculation")
+                logger.warning(f"Invalid ATR value for {signal}: {atr_value}")
                 metrics.record_metric("trade_levels_atr_invalid", 1)
                 return None
 
-            price = float(df['close'].iloc[-1])
+            entry_price = float(df['close'].iloc[-1])
+            
+            # Ensure positive prices
+            if entry_price <= 0:
+                logger.error(f"Invalid entry price: {entry_price}")
+                return None
 
+            # ========== BUY SIGNAL LOGIC ==========
             if signal == "BUY":
-                entry_price = price
-                stop_loss = price - (self.stop_loss_multiplier * atr_value)
-                take_profit = price + (self.take_profit_multiplier * atr_value)
-
+                # Stop loss BELOW entry price (downside protection)
+                stop_loss = entry_price - (self.stop_loss_multiplier * atr_value)
+                
+                # Take profit ABOVE entry price (upside target)
+                take_profit = entry_price + (self.take_profit_multiplier * atr_value)
+                
+                # Risk is the difference from entry to stop loss (always positive)
                 risk_amount = entry_price - stop_loss
+                # Reward is the difference from entry to take profit
                 reward_amount = take_profit - entry_price
+                
+                # Validation for BUY:
+                # - Stop loss must be below entry
+                # - Take profit must be above entry
+                if not (stop_loss < entry_price < take_profit):
+                    logger.error(
+                        f"BUY validation failed: SL({stop_loss:.2f}) < "
+                        f"Entry({entry_price:.2f}) < TP({take_profit:.2f})"
+                    )
+                    return None
 
+            # ========== SELL SIGNAL LOGIC ==========
             elif signal == "SELL":
-                entry_price = price
-                stop_loss = price + (self.stop_loss_multiplier * atr_value)
-                take_profit = price - (self.take_profit_multiplier * atr_value)
-
+                # Stop loss ABOVE entry price (downside protection for short)
+                stop_loss = entry_price + (self.stop_loss_multiplier * atr_value)
+                
+                # Take profit BELOW entry price (upside target for short)
+                take_profit = entry_price - (self.take_profit_multiplier * atr_value)
+                
+                # Risk is the difference from stop loss to entry (always positive)
                 risk_amount = stop_loss - entry_price
+                # Reward is the difference from entry to take profit
                 reward_amount = entry_price - take_profit
-
+                
+                # Validation for SELL:
+                # - Take profit must be below entry
+                # - Stop loss must be above entry
+                if not (take_profit < entry_price < stop_loss):
+                    logger.error(
+                        f"SELL validation failed: TP({take_profit:.2f}) < "
+                        f"Entry({entry_price:.2f}) < SL({stop_loss:.2f})"
+                    )
+                    return None
             else:
                 return None
 
-            # Calculate risk:reward ratio
+            # Calculate and validate risk:reward ratio
             if risk_amount > 0:
                 risk_reward_ratio = reward_amount / risk_amount
             else:
-                risk_reward_ratio = 0.0
+                logger.error(f"Risk amount is zero for {signal}")
+                return None
 
+            # Create trade levels object
             trade_levels = TradeLevels(
                 entry_price=round(entry_price, 2),
                 stop_loss=round(stop_loss, 2),
@@ -162,16 +211,22 @@ class RiskManager:
                 signal=signal
             )
 
+            # Log trade levels with detailed information
             logger.info(
-                f"{signal} Trade Levels - Entry: {entry_price:.2f}, "
-                f"SL: {stop_loss:.2f}, TP: {take_profit:.2f}, R:R: {risk_reward_ratio:.2f}"
+                f"{signal} Trade Setup - Entry: ₹{entry_price:.2f} | "
+                f"Stop Loss: ₹{stop_loss:.2f} | Take Profit: ₹{take_profit:.2f} | "
+                f"Risk: ₹{risk_amount:.2f} | Reward: ₹{reward_amount:.2f} | "
+                f"R:R Ratio: {risk_reward_ratio:.2f}:1"
             )
             metrics.record_metric(f"trade_levels_{signal}", 1)
 
             return trade_levels
 
         except Exception as e:
-            logger.error(f"Trade level calculation error: {str(e)}")
+            logger.error(
+                f"Trade level calculation error for {signal}: {str(e)}",
+                exc_info=True
+            )
             metrics.record_metric("trade_levels_error", 1)
             return None
 

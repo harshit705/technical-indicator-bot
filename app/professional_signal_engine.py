@@ -344,10 +344,21 @@ class ProfessionalSignalEngine:
             buy_score = min((weighted_buy / max_score) * 100, 100.0)
             sell_score = min((weighted_sell / max_score) * 100, 100.0)
 
-            # Calculate confidence (new formula)
+            # Calculate confidence (realistic professional formula)
+            # - lead_pct: relative lead between buy and sell (0-1)
+            # - dominance: absolute strength of the dominant side (0-1)
+            # Combine with weights to reflect both margin and magnitude
             total = buy_score + sell_score
             if total > 0:
-                confidence = min((max(buy_score, sell_score) / total) * 100, self.max_confidence)
+                lead = abs(buy_score - sell_score)
+                lead_pct = lead / total if total > 0 else 0.0
+                dominance = max(buy_score, sell_score) / 100.0
+
+                # Weighted blend: give more importance to the lead (directional clarity)
+                confidence_raw = (0.7 * lead_pct) + (0.3 * dominance)
+
+                # Scale to percentage and clamp by configured max_confidence
+                confidence = min(max(confidence_raw * 100.0, 0.0), self.max_confidence)
             else:
                 confidence = 0.0
 

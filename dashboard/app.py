@@ -4,6 +4,7 @@ Real-time stock technical analysis dashboard
 """
 
 import logging
+import pandas as pd
 import sys
 from pathlib import Path
 from flask import Flask, render_template, jsonify, request
@@ -16,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from app.config import (
     STOCK_SYMBOLS, DEFAULT_STOCK, INDICATORS, FLASK_CONFIG, LOGGING
 )
+from app.logger import setup_logging, get_logger, PerformanceLogger, metrics
 from app.data_fetcher import DataFetcher
 from app.indicators import TechnicalIndicators
 
@@ -25,7 +27,8 @@ from app.risk_management import RiskManager
 from app.position_sizing import PositionSizer
 from app.multi_timeframe import MultiTimeframeFilter
 from ai.ai_model import AIModel
-from app.logger import setup_logging, get_logger, PerformanceLogger, metrics
+from app.data_validator import DataValidator
+from app.api_cache import api_cache, rate_limiter, cache_api_response
 
 # Setup logging infrastructure with rotating file handler
 setup_logging()
@@ -91,206 +94,279 @@ def index():
 @PerformanceLogger.log_performance
 def get_stock_data(symbol):
     """
-    Fetch stock data with indicators and signals (API endpoint)
+    Professional stock analysis API endpoint with comprehensive error handling
     
-    This endpoint orchestrates the complete analysis pipeline:
-    1. Fetch historical OHLCV data from Yahoo Finance (with caching)
-    2. Validate data quality (non-empty, no NaN values)
-    3. Calculate all technical indicators (RSI, EMA, MACD, Bollinger Bands, ATR)
-    4. Extract latest indicator values
-    5. Generate rule-based signals (Golden Cross, Death Cross, RSI oversold/overbought)
-    6. Generate AI prediction if model is trained (Random Forest with 100 estimators)
-    7. Combine signals with confidence scores
+    Pipeline:
+    1. Validate input and check rate limits
+    2. Fetch historical data from Alpha Vantage/Yahoo Finance (with caching)
+    3. Validate data quality (rows, NaN, duplicates, date range)
+    4. Calculate 5 technical indicators (RSI, EMA, MACD, Bollinger Bands, ATR)
+    5. Generate rule-based signals with normalized confidence (0-100%)
+    6. Generate AI predictions if model is trained
+    7. Combine signals using professional weighting
+    8. Calculate risk management levels (stop loss, take profit, R:R ratio)
+    9. Return comprehensive analysis with error handling
     
     Args:
         symbol: Stock symbol (e.g., 'RELIANCE.NS', 'TCS.NS')
         
     Returns:
-        JSON response with:
-        - latest_indicators: Current RSI, EMA, MACD, Bollinger Bands, ATR values
-        - rule_based_signal: Signal (BUY/SELL/HOLD) with confidence score and reasons
-        - ai_signal: AI model prediction (if model is trained) with confidence
-        - final_signal: Combined signal considering both rule-based and AI predictions
-        - timestamp: ISO format timestamp of analysis
+        JSON response with complete analysis or error message
     """
     try:
-        # Step 1: Fetch historical data with caching (TTL: 4 hours)
-        logger.debug(f"API Request: Fetching data for {symbol}")
+        # Step 1: Input validation and rate limiting
+        if not symbol or not symbol.strip():
+            return jsonify({"error": "Invalid symbol provided"}), 400
+
+        symbol = symbol.upper()
+        logger.debug(f"API Request: Analyzing {symbol}")
         metrics.record_metric(f"api_request_{symbol}", 1)
-        
+
+        # Check if symbol is configured
+        if symbol not in STOCK_SYMBOLS:
+            logger.warning(f"API Error: Symbol {symbol} not in configured list")
+            return jsonify({
+                "error": f"Symbol {symbol} not configured",
+                "available_symbols": STOCK_SYMBOLS
+            }), 400
+
+        # Step 2: Fetch historical data with intelligent caching
+        logger.debug(f"Fetching data for {symbol}")
         df = data_fetcher.fetch_historical_data(symbol, use_cache=True)
+        
         if df.empty:
-            logger.warning(f"API Error: No data fetched for {symbol}")
-            metrics.record_metric(f"api_error_no_data_{symbol}", 1)
-            return jsonify({"error": f"Failed to fetch data for {symbol}"}), 400
+            logger.error(f"API Error: No data fetched for {symbol}")
+            return jsonify({
+                "error": f"Failed to fetch data for {symbol}. Please try again.",
+                "symbol": symbol,
+                "hint": "Data source: Yahoo Finance"
+            }), 502
 
-        logger.debug(f"Data fetched successfully: {len(df)} rows for {symbol}")
-        metrics.record_metric(f"api_data_rows_{symbol}", len(df))
+        logger.debug(f"Data fetched: {len(df)} rows for {symbol}")
 
-        # Step 2: Validate data quality before processing
-        if not data_fetcher.validate_data(df):
+        # Step 3: Comprehensive data validation with detailed reporting
+        is_valid, validation_report = data_fetcher.validate_data(df, symbol)
+        
+        if not is_valid:
             logger.error(f"API Error: Data validation failed for {symbol}")
-            metrics.record_metric(f"api_error_validation_{symbol}", 1)
-            return jsonify({"error": "Data validation failed"}), 400
+            logger.error(f"Validation errors: {validation_report['errors']}")
+            return jsonify({
+                "error": f"Data quality validation failed for {symbol}",
+                "symbol": symbol,
+                "validation_errors": validation_report['errors'],
+                "validation_metrics": validation_report['metrics']
+            }), 400
 
-        logger.debug(f"Data validation passed for {symbol}")
+        if validation_report['warnings']:
+            logger.warning(f"Data validation warnings for {symbol}: {validation_report['warnings']}")
 
-        # Step 3: Calculate all technical indicators (RSI, EMA, MACD, BB, ATR)
-        df_indicators = TechnicalIndicators.calculate_all_indicators(
-            df,
-            rsi_period=INDICATORS['RSI']['period'],
-            ema_short=INDICATORS['EMA']['short_period'],
-            ema_long=INDICATORS['EMA']['long_period'],
-            macd_fast=INDICATORS['MACD']['fast_period'],
-            macd_slow=INDICATORS['MACD']['slow_period'],
-            macd_signal=INDICATORS['MACD']['signal_period'],
-        )
-
-        if df_indicators.empty:
-            logger.error(f"API Error: Indicator calculation failed for {symbol}")
-            metrics.record_metric(f"api_error_indicators_{symbol}", 1)
-            return jsonify({"error": "Indicator calculation failed"}), 400
-
-        logger.debug(f"Indicators calculated: {df_indicators.columns.tolist()}")
-
-        # Step 4: Extract latest indicator values for response
-        latest_indicators = TechnicalIndicators.get_latest_indicators(df_indicators)
-        logger.debug(
-            f"Latest indicators extracted for {symbol}: "
-            f"RSI={format_value(latest_indicators.get('rsi'))}"
-        )
-
-
-        # Step 5: Generate professional signal
-        pro_signal, buy_score, sell_score, confidence, pro_details = pro_signal_engine.calculate_professional_signal(df_indicators)
-
-        # Step 6: Calculate risk management
-        atr = risk_manager.calculate_atr(df_indicators)
-        trade_levels = risk_manager.calculate_trade_levels(df_indicators, signal=pro_signal, atr=atr)
-
-        # Step 7: Position sizing
-        position_size = None
-        trading_capital = 100000
-        if trade_levels and pro_signal != "HOLD":
-            position_size = position_sizer.calculate_position_size_fixed_risk(
-                capital=trading_capital,
-                risk_percent=2.0,
-                entry_price=trade_levels.entry_price,
-                stop_loss=trade_levels.stop_loss
+        # Step 4: Calculate all technical indicators with error handling
+        try:
+            df_indicators = TechnicalIndicators.calculate_all_indicators(
+                df,
+                rsi_period=INDICATORS['RSI']['period'],
+                ema_short=INDICATORS['EMA']['short_period'],
+                ema_long=INDICATORS['EMA']['long_period'],
+                macd_fast=INDICATORS['MACD']['fast_period'],
+                macd_slow=INDICATORS['MACD']['slow_period'],
+                macd_signal=INDICATORS['MACD']['signal_period'],
             )
 
-        # Step 8: AI prediction (unchanged)
+            if df_indicators.empty or len(df_indicators) == 0:
+                logger.error(f"API Error: Indicator calculation failed for {symbol}")
+                return jsonify({
+                    "error": f"Indicator calculation failed for {symbol}",
+                    "symbol": symbol
+                }), 400
+
+            logger.debug(f"Indicators calculated successfully for {symbol}")
+        except Exception as e:
+            logger.error(f"API Error: Indicator calculation exception for {symbol}: {str(e)}", exc_info=True)
+            return jsonify({
+                "error": f"Technical indicator calculation failed: {str(e)}",
+                "symbol": symbol
+            }), 500
+
+        # Step 5: Extract latest indicator values
+        latest_indicators = TechnicalIndicators.get_latest_indicators(df_indicators)
+        
+        # Validate that critical indicators are present
+        critical_indicators = ['rsi', 'ema_20', 'ema_50', 'macd', 'macd_signal']
+        missing_indicators = [ind for ind in critical_indicators if latest_indicators.get(ind) is None]
+        
+        if missing_indicators:
+            logger.warning(f"Missing critical indicators for {symbol}: {missing_indicators}")
+            return jsonify({
+                "error": f"Missing critical technical indicators: {missing_indicators}",
+                "symbol": symbol
+            }), 400
+
+        # Step 6: Generate rule-based signal with normalized confidence
+        logger.debug(f"Generating rule-based signal for {symbol}")
+        rule_signal, signal_details = signal_engine.generate_rule_based_signal(df_indicators)
+        
+        # Extract components with defaults
+        buy_score = signal_details.get('buy_score', 0)
+        sell_score = signal_details.get('sell_score', 0)
+        confidence = signal_details.get('confidence', 50.0)  # Normalized 0-100
+        reasons = signal_details.get('reasons', ["Market conditions neutral"])
+        
+        # Ensure confidence is in valid range
+        confidence = max(0.0, min(float(confidence), 100.0))
+        
+        logger.info(
+            f"Rule-based signal: {rule_signal} | "
+            f"Buy: {buy_score} | Sell: {sell_score} | "
+            f"Confidence: {confidence:.1f}% | Reasons: {len(reasons)}"
+        )
+
+        # Step 7: Calculate risk management levels
+        logger.debug(f"Calculating risk management for {symbol}")
+        atr = risk_manager.calculate_atr(df_indicators)
+        trade_levels = risk_manager.calculate_trade_levels(
+            df_indicators,
+            signal=rule_signal,
+            atr=atr
+        )
+
+        # Step 8: Get data freshness information
+        data_freshness = DataValidator.get_data_freshness(df_indicators)
+
+        # Step 9: Generate AI prediction if model is trained
         ai_signal = "N/A"
         ai_confidence = 0.0
         ai_details = {}
+        
         if ai_model.is_trained:
-            logger.debug(f"AI model is trained, generating prediction for {symbol}")
-            features = {
-                'rsi': latest_indicators.get('rsi'),
-                'ema_20': latest_indicators.get('ema_20'),
-                'ema_50': latest_indicators.get('ema_50'),
-                'macd': latest_indicators.get('macd'),
-                'macd_signal': latest_indicators.get('macd_signal'),
-                'volume': latest_indicators.get('volume'),
-            }
-            ai_signal, ai_details = ai_model.predict_signal(features)
-            ai_confidence = ai_details.get('confidence', 0.0)
-            logger.info(
-                f"AI prediction for {symbol}: {ai_signal} "
-                f"(confidence={format_value(ai_confidence, '{:.2%}')})"
-            )
-            metrics.record_metric(f"api_signal_ai_{symbol}", 1)
-        else:
-            logger.debug(f"AI model not trained, skipping AI prediction for {symbol}")
+            try:
+                logger.debug(f"Generating AI prediction for {symbol}")
+                features = {
+                    'rsi': latest_indicators.get('rsi'),
+                    'ema_20': latest_indicators.get('ema_20'),
+                    'ema_50': latest_indicators.get('ema_50'),
+                    'macd': latest_indicators.get('macd'),
+                    'macd_signal': latest_indicators.get('macd_signal'),
+                    'volume': latest_indicators.get('volume'),
+                }
+                ai_signal, ai_details = ai_model.predict_signal(features)
+                ai_confidence = float(ai_details.get('confidence', 0.0))
+                # Ensure confidence is in valid range
+                ai_confidence = max(0.0, min(ai_confidence, 100.0))
+                logger.info(f"AI prediction: {ai_signal} (confidence: {ai_confidence:.1f}%)")
+            except Exception as e:
+                logger.warning(f"AI prediction failed for {symbol}: {str(e)}")
+                ai_signal = "ERROR"
+                ai_confidence = 0.0
 
-        # Step 9: Combine professional and AI signals
-        if ai_model.is_trained:
+        # Step 10: Combine signals with professional weighting
+        if ai_model.is_trained and ai_signal != "ERROR":
             final_signal, final_confidence = signal_engine.enhance_signal_with_ai(
-                pro_signal,
+                rule_signal,
                 ai_signal,
-                0.7,
+                confidence,
                 ai_confidence
             )
-            logger.info(
-                f"Combined signal for {symbol}: {final_signal} "
-                f"(confidence={format_value(final_confidence, '{:.2%}')})"
-            )
+            logger.info(f"Combined signal: {final_signal} (confidence: {final_confidence:.1f}%)")
         else:
-            final_signal = pro_signal
+            final_signal = rule_signal
             final_confidence = confidence
-            logger.info(f"Final signal for {symbol}: {final_signal} (pro only)")
+            logger.info(f"Final signal (rule-based only): {final_signal} (confidence: {final_confidence:.1f}%)")
 
-        # Step 10: Buy/Sell markers for chart
-        markers = []
-        for i in range(len(df_indicators)):
-            # Use professional signal logic for markers
-            row = df_indicators.iloc[i]
-            # You can enhance this logic as needed
-            if row.get('ema_20') and row.get('ema_50'):
-                if row['ema_20'] > row['ema_50'] and row.get('rsi', 50) < 70:
-                    markers.append({'type': 'BUY', 'index': i, 'price': row['close']})
-                elif row['ema_20'] < row['ema_50'] and row.get('rsi', 50) > 30:
-                    markers.append({'type': 'SELL', 'index': i, 'price': row['close']})
-
-        # Prepare comprehensive response with all analysis data
+        # Step 11: Prepare comprehensive response
         response = {
+            "status": "success",
             "symbol": symbol,
             "timestamp": datetime.now().isoformat(),
-            "latest_indicators": latest_indicators,
-            "professional_signal": {
-                "signal": pro_signal,
-                "buy_score": buy_score,
-                "sell_score": sell_score,
-                "confidence": confidence,
-                "details": pro_details,
+            
+            # Data freshness information
+            "data_freshness": {
+                "is_fresh": data_freshness['is_fresh'],
+                "last_update": data_freshness['last_update'],
+                "age_hours": data_freshness['age_hours'],
+                "age_formatted": data_freshness['age_formatted'],
+                "data_source": data_freshness['data_source'],  # "Alpha Vantage (Live)" or "Yahoo Finance"
             },
+            
+            # Latest indicator values
+            "indicators": {
+                "close": latest_indicators.get('close'),
+                "rsi": round(latest_indicators.get('rsi'), 2) if latest_indicators.get('rsi') else None,
+                "ema_20": round(latest_indicators.get('ema_20'), 2) if latest_indicators.get('ema_20') else None,
+                "ema_50": round(latest_indicators.get('ema_50'), 2) if latest_indicators.get('ema_50') else None,
+                "macd": round(latest_indicators.get('macd'), 4) if latest_indicators.get('macd') else None,
+                "macd_signal": round(latest_indicators.get('macd_signal'), 4) if latest_indicators.get('macd_signal') else None,
+                "atr": round(float(atr.iloc[-1]), 2) if pd.notna(atr.iloc[-1]) else None,
+            },
+            
+            # Professional rule-based signal (normalized 0-100%)
+            "signal": {
+                "type": final_signal,
+                "confidence": round(final_confidence, 1),  # 0-100%
+                "color": _get_signal_color(final_signal)  # green, red, yellow
+            },
+            
+            # Detailed signal breakdown
+            "signal_details": {
+                "rule_based": {
+                    "signal": rule_signal,
+                    "buy_score": int(buy_score),
+                    "sell_score": int(sell_score),
+                    "confidence": round(confidence, 1),  # 0-100%
+                    "reasoning": reasons[:5]  # Top 5 reasons
+                },
+                "ai": {
+                    "signal": ai_signal,
+                    "confidence": round(ai_confidence, 1) if ai_signal != "N/A" else 0.0,  # 0-100%
+                    "model_trained": ai_model.is_trained
+                } if ai_model.is_trained else None
+            },
+            
+            # Risk management (if signal is BUY/SELL)
             "risk_management": {
-                "entry_price": trade_levels.entry_price if trade_levels else None,
-                "stop_loss": trade_levels.stop_loss if trade_levels else None,
-                "take_profit": trade_levels.take_profit if trade_levels else None,
-                "risk_amount": trade_levels.risk_amount if trade_levels else None,
-                "reward_amount": trade_levels.reward_amount if trade_levels else None,
-                "risk_reward_ratio": trade_levels.risk_reward_ratio if trade_levels else None,
-            } if trade_levels else None,
-            "position_sizing": {
-                "quantity": position_size.quantity if position_size else None,
-                "position_value": position_size.position_value if position_size else None,
-                "risk_amount": position_size.risk_amount if position_size else None,
-                "position_percent": position_size.position_percent if position_size else None,
-            } if position_size else None,
-            "ai_signal": {
-                "signal": ai_signal,
-                "confidence": float(ai_confidence),
-                "probabilities": ai_details.get('probabilities', {}),
-            },
-            "final_signal": {
-                "signal": final_signal,
-                "confidence": float(final_confidence),
-            },
-            "chart_data": {
-                "dates": df_indicators.index.strftime('%Y-%m-%d').tolist()[-100:],
-                "close": df_indicators['close'].tolist()[-100:],
-                "ema_20": df_indicators['ema_20'].tolist()[-100:],
-                "ema_50": df_indicators['ema_50'].tolist()[-100:],
-                "rsi": df_indicators['rsi'].tolist()[-100:],
-                "macd": df_indicators['macd'].tolist()[-100:],
-                "macd_signal": df_indicators['macd_signal'].tolist()[-100:],
-                "volume": df_indicators['volume'].tolist()[-100:],
-                "markers": markers[-100:],
-            },
+                "entry_price": round(trade_levels.entry_price, 2) if trade_levels else None,
+                "stop_loss": round(trade_levels.stop_loss, 2) if trade_levels else None,
+                "take_profit": round(trade_levels.take_profit, 2) if trade_levels else None,
+                "risk_amount": round(trade_levels.risk_amount, 2) if trade_levels else None,
+                "reward_amount": round(trade_levels.reward_amount, 2) if trade_levels else None,
+                "risk_reward_ratio": round(trade_levels.risk_reward_ratio, 2) if trade_levels and trade_levels.risk_reward_ratio >= 1.5 else None,
+                "trade_valid": trade_levels.risk_reward_ratio >= 1.5 if trade_levels else False
+            } if rule_signal != "HOLD" and trade_levels else None,
+            
+            # Data for charting (last 100 candles)
+            "chart": {
+                "dates": [str(d.date()) for d in df_indicators.index[-100:]],
+                "close": [round(float(x), 2) for x in df_indicators['close'].iloc[-100:]],
+                "ema_20": [round(float(x), 2) if pd.notna(x) else None for x in df_indicators['ema_20'].iloc[-100:]],
+                "ema_50": [round(float(x), 2) if pd.notna(x) else None for x in df_indicators['ema_50'].iloc[-100:]],
+                "rsi": [round(float(x), 2) if pd.notna(x) else None for x in df_indicators['rsi'].iloc[-100:]],
+                "macd": [round(float(x), 4) if pd.notna(x) else None for x in df_indicators['macd'].iloc[-100:]],
+                "volume": [int(x) if pd.notna(x) else 0 for x in df_indicators['volume'].iloc[-100:]],
+            }
         }
 
-        logger.info(
-            f"Response prepared for {symbol}: Signal={final_signal}, "
-            f"Confidence={format_value(final_confidence, '{:.2%}')}"
-        )
+        logger.info(f"API response prepared for {symbol}: {final_signal} ({final_confidence:.1f}%)")
         metrics.record_metric(f"api_success_{symbol}", 1)
         return jsonify(response), 200
 
     except Exception as e:
         logger.error(f"API Exception for {symbol}: {str(e)}", exc_info=True)
         metrics.record_metric(f"api_exception_{symbol}", 1)
-        return jsonify({"error": str(e), "symbol": symbol}), 500
+        return jsonify({
+            "status": "error",
+            "error": str(e),
+            "symbol": symbol,
+            "timestamp": datetime.now().isoformat()
+        }), 500
+
+
+def _get_signal_color(signal: str) -> str:
+    """Map signal type to UI color for dashboard"""
+    color_map = {
+        "BUY": "green",
+        "SELL": "red",
+        "HOLD": "yellow"
+    }
+    return color_map.get(signal, "gray")
 
 
 @app.route('/api/stocks/list')

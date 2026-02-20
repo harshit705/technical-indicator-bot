@@ -1,18 +1,20 @@
 """
 Data Fetcher Module
-Handles fetching live and historical stock data from yfinance
-Features: Caching, batch processing, error handling, performance optimization
+Handles fetching live and historical stock data from Yahoo Finance and Alpha Vantage
+Features: Caching, batch processing, error handling, rate limiting, data validation
 """
 
 import logging
 import pandas as pd
 import yfinance as yf
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Tuple
 from datetime import datetime, timedelta
 from pathlib import Path
 import json
+import time
 
 from app.logger import PerformanceLogger, get_logger, metrics
+from app.data_validator import DataValidator
 
 logger = get_logger(__name__)
 
@@ -128,7 +130,8 @@ class DataFetcher:
                 df.columns = df.columns.get_level_values(0)
             
             # Rename columns to lowercase for consistency
-            df.columns = [str(col).lower() for col in df.columns]
+            # Handle case where columns might be tuples
+            df.columns = [str(col).lower() if not isinstance(col, tuple) else str(col[0]).lower() for col in df.columns]
 
             # Ensure proper data types
             df.index = pd.to_datetime(df.index)
@@ -259,44 +262,34 @@ class DataFetcher:
             logger.error(f"Error fetching real-time data for {symbol}: {str(e)}")
             return None
 
-    def validate_data(self, df: pd.DataFrame) -> bool:
+    def validate_data(self, df: pd.DataFrame, symbol: str = "UNKNOWN") -> Tuple[bool, Dict]:
         """
-        Validate fetched data quality
+        Comprehensive data validation using professional DataValidator
         
         Args:
             df: DataFrame to validate
+            symbol: Stock symbol (for logging)
             
         Returns:
-            True if data is valid, False otherwise
+            Tuple of (is_valid, validation_report)
         """
-        try:
-            if df.empty:
-                logger.warning("DataFrame is empty")
-                return False
-
-            required_columns = ['open', 'high', 'low', 'close', 'volume']
-            missing_columns = [col for col in required_columns if col not in df.columns]
-
-            if missing_columns:
-                logger.error(f"Missing columns: {missing_columns}")
-                return False
-
-            # Check for NaN values
-            if df[required_columns].isnull().any().any():
-                logger.warning("DataFrame contains NaN values - dropping affected rows")
-                df.dropna(subset=required_columns, inplace=True)
-                if df.empty:
-                    logger.error("All rows dropped after removing NaN values")
-                    return False
-
-            # Check if prices are positive
-            if (df[['open', 'high', 'low', 'close']] <= 0).any().any():
-                logger.error("DataFrame contains non-positive price values")
-                return False
-
-            logger.info("Data validation successful")
-            return True
-
-        except Exception as e:
-            logger.error(f"Error validating data: {str(e)}")
-            return False
+        is_valid, report = DataValidator.validate_dataframe(df, symbol)
+        
+        if not is_valid:
+            logger.error(
+                f"Data validation failed for {symbol}: {report['errors']}"
+            )
+            return False, report
+        
+        if report['warnings']:
+            logger.warning(
+                f"Data validation warnings for {symbol}: {report['warnings']}"
+            )
+        
+        # Clean dataframe if valid but has issues
+        if is_valid and (report['warnings'] or report['metrics']['nan_percent'] > 0):
+            df = DataValidator.clean_dataframe(df, symbol)
+            logger.info(f"Data cleaned for {symbol}")
+        
+        logger.info(f"Data validation passed for {symbol}")
+        return True, report
