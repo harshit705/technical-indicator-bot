@@ -362,18 +362,15 @@ class SignalEngineV2:
             return 50.0
     
     def _normalize_confidence(self, composite_score: float) -> float:
-        """Normalize composite score (0-100) to confidence (0-100)"""
-        # Map 0-100 composite to 0-100 confidence with sigmoid-like curve
-        # More extreme scores = higher confidence
-        confidence = 100.0
+        """
+        FIX: Normalize composite score (0-100) to confidence (0-100).
         
-        if 40 <= composite_score <= 60:
-            # Middle range = lower confidence
-            confidence = 30 + (abs(composite_score - 50) * 1.2)
-        else:
-            # Extremes = higher confidence
-            confidence = 50 + (abs(composite_score - 50) * 1.0)
-        
+        Confidence should reflect actual signal strength:
+        - Neutral (score=50) = low confidence (20%)
+        - Strong signals (score=0 or 100) = high confidence (100%)
+        """
+        distance_from_neutral = abs(composite_score - 50)
+        confidence = 20 + (distance_from_neutral * 1.6)  # 20-100 range
         return min(100, max(0, confidence))
     
     def _generate_reasons(

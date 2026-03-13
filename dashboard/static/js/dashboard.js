@@ -206,6 +206,19 @@ function updateUI(data) {
     const volVal = data.latest_indicators && data.latest_indicators.volume;
     document.getElementById('currentVolume').textContent = (volVal !== null && volVal !== undefined) ? formatNumber(volVal) : '---';
 
+    // FIX BUG 3: Add stale data warning badge (⚠️) near price if data is stale
+    if (data.data_freshness && !data.data_freshness.is_fresh) {
+        const warningHTML = `<span style="color: #ef4444; font-weight: bold; margin-left: 10px;">⚠️ Stale Data (${data.data_freshness.age_hours}h old)</span>`;
+        const priceEl = document.getElementById('currentPrice');
+        if (priceEl.querySelector('.stale-warning')) {
+            priceEl.querySelector('.stale-warning').remove();
+        }
+        const warningEl = document.createElement('span');
+        warningEl.className = 'stale-warning';
+        warningEl.innerHTML = warningHTML;
+        priceEl.parentElement.appendChild(warningEl);
+    }
+
     // Update indicators
     updateIndicators(data.latest_indicators);
 

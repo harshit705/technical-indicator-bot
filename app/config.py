@@ -209,9 +209,9 @@ PAPER_TRADING = {
 LOGGING = {
     "level": "INFO",
     "format": "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    "file": "logs/bot.log",
+    "file": "bot.log",
     "json_logging": True,
-    "json_log_file": "logs/bot.json",
+    "json_log_file": "bot.json",
     "max_log_size_mb": 100,
     "backup_count": 5,
 }

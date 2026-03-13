@@ -49,7 +49,8 @@ app = Flask(__name__, template_folder='templates', static_folder='static')
 
 
 # Global instances (PROFESSIONAL)
-data_fetcher = DataFetcher(lookback_days=500)
+# Initialize with 5-minute cache for real-time dashboard updates
+data_fetcher = DataFetcher(lookback_days=500, cache_expiry_minutes=5)
 signal_engine = SignalEngine(
     rsi_overbought=INDICATORS['RSI']['overbought'],
     rsi_oversold=INDICATORS['RSI']['oversold']
@@ -132,7 +133,8 @@ def get_stock_data(symbol):
 
         # Step 2: Fetch historical data with intelligent caching
         logger.debug(f"Fetching data for {symbol}")
-        df = data_fetcher.fetch_historical_data(symbol, use_cache=True)
+        # Use force_refresh=True for real-time dashboard updates
+        df = data_fetcher.fetch_historical_data(symbol, use_cache=True, force_refresh=True)
         
         if df.empty:
             logger.error(f"API Error: No data fetched for {symbol}")
@@ -278,13 +280,14 @@ def get_stock_data(symbol):
             "symbol": symbol,
             "timestamp": datetime.now().isoformat(),
             
-            # Data freshness information
+            # Data freshness information (FIX BUG 4: Add stale data warning)
             "data_freshness": {
                 "is_fresh": data_freshness['is_fresh'],
                 "last_update": data_freshness['last_update'],
                 "age_hours": data_freshness['age_hours'],
                 "age_formatted": data_freshness['age_formatted'],
-                "data_source": data_freshness['data_source'],  # "Alpha Vantage (Live)" or "Yahoo Finance"
+                "data_source": data_freshness['data_source'],
+                "stale_warning": "⚠️ Data is over 48 hours old" if not data_freshness['is_fresh'] else None,
             },
             
             # Latest indicator values
@@ -305,14 +308,14 @@ def get_stock_data(symbol):
                 "color": _get_signal_color(final_signal)  # green, red, yellow
             },
             
-            # Detailed signal breakdown
+            # Detailed signal breakdown (FIX BUG 1 & 2: Ensure scores are percentages and reasons are included)
             "signal_details": {
                 "rule_based": {
                     "signal": rule_signal,
-                    "buy_score": int(buy_score),
-                    "sell_score": int(sell_score),
+                    "buy_score": int(buy_score),  # Indicator count from rule-based engine (0-4 range)
+                    "sell_score": int(sell_score),  # Indicator count from rule-based engine (0-4 range)
                     "confidence": round(confidence, 1),  # 0-100%
-                    "reasoning": reasons[:5]  # Top 5 reasons
+                    "reasons": reasons[:5] if reasons else ["No specific analysis reasons"],  # FIX BUG 2: Use 'reasons' key for JS compatibility
                 },
                 "ai": {
                     "signal": ai_signal,
@@ -332,15 +335,15 @@ def get_stock_data(symbol):
                 "trade_valid": trade_levels.risk_reward_ratio >= 1.5 if trade_levels else False
             } if rule_signal != "HOLD" and trade_levels else None,
             
-            # Data for charting (last 100 candles)
+            # Data for charting (FIX BUG 4: Limit to last 90 days instead of 100 candles)
             "chart": {
-                "dates": [str(d.date()) for d in df_indicators.index[-100:]],
-                "close": [round(float(x), 2) for x in df_indicators['close'].iloc[-100:]],
-                "ema_20": [round(float(x), 2) if pd.notna(x) else None for x in df_indicators['ema_20'].iloc[-100:]],
-                "ema_50": [round(float(x), 2) if pd.notna(x) else None for x in df_indicators['ema_50'].iloc[-100:]],
-                "rsi": [round(float(x), 2) if pd.notna(x) else None for x in df_indicators['rsi'].iloc[-100:]],
-                "macd": [round(float(x), 4) if pd.notna(x) else None for x in df_indicators['macd'].iloc[-100:]],
-                "volume": [int(x) if pd.notna(x) else 0 for x in df_indicators['volume'].iloc[-100:]],
+                "dates": [str(d.date()) for d in df_indicators.index[-90:]],
+                "close": [round(float(x), 2) for x in df_indicators['close'].iloc[-90:]],
+                "ema_20": [round(float(x), 2) if pd.notna(x) else None for x in df_indicators['ema_20'].iloc[-90:]],
+                "ema_50": [round(float(x), 2) if pd.notna(x) else None for x in df_indicators['ema_50'].iloc[-90:]],
+                "rsi": [round(float(x), 2) if pd.notna(x) else None for x in df_indicators['rsi'].iloc[-90:]],
+                "macd": [round(float(x), 4) if pd.notna(x) else None for x in df_indicators['macd'].iloc[-90:]],
+                "volume": [int(x) if pd.notna(x) else 0 for x in df_indicators['volume'].iloc[-90:]],
             }
         }
 

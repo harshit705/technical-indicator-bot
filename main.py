@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 import argparse
 from datetime import datetime
+import time
 
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent))
@@ -49,8 +50,9 @@ class TechnicalIndicatorBot:
         """Initialize bot components with logging"""
         logger.info("Initializing Technical Indicator Bot...")
         
-        # Initialize data fetcher with caching
-        self.data_fetcher = DataFetcher(lookback_days=500, cache_dir="cache")
+        # Initialize data fetcher with real-time caching (5-minute cache for live signals)
+        # For real-time signal generation, we fetch fresh data every 5 minutes
+        self.data_fetcher = DataFetcher(lookback_days=500, cache_dir="cache", cache_expiry_minutes=5)
         
         # Initialize signal engines
         self.signal_engine = SignalEngine(
@@ -99,25 +101,27 @@ class TechnicalIndicatorBot:
             logger.warning("⚠ Trained model not found. Training required before using AI predictions.")
             metrics.record_metric(f"model_not_found", 1)
 
-    def analyze_stock(self, symbol: str) -> dict:
+    def analyze_stock(self, symbol: str, force_refresh: bool = True) -> dict:
         """
         Analyze a single stock and generate signals
         Process: Fetch Data → Calculate Indicators → Generate Signals → AI Prediction
         
         Args:
             symbol: Stock symbol
+            force_refresh: Force fetch fresh data for real-time signals (default: True)
             
         Returns:
             Analysis result dictionary
         """
         try:
             logger.info(f"\n{'='*60}")
-            logger.info(f"Analyzing {symbol}")
+            logger.info(f"Analyzing {symbol} (Fresh Data: {force_refresh})")
             logger.info(f"{'='*60}")
 
             # ========== Fetch Data ==========
             logger.debug(f"Step 1: Fetching historical data for {symbol}...")
-            df = self.data_fetcher.fetch_historical_data(symbol)
+            # Use force_refresh=True to ensure fresh real-time data for signal generation
+            df = self.data_fetcher.fetch_historical_data(symbol, force_refresh=force_refresh)
             
             if df.empty:
                 logger.error(f"Failed to fetch data for {symbol}")
@@ -292,6 +296,92 @@ class TechnicalIndicatorBot:
             metrics.record_metric(f"analysis_error", 1)
             return {"error": str(e)}
 
+    def monitor_realtime(self, symbols: list = None, update_interval_seconds: int = 300):
+        """
+        Real-time monitoring mode: continuously fetch fresh data and update signals
+        Automatically refreshes every 5 minutes (300 seconds) for live signal updates
+        
+        Args:
+            symbols: List of symbols to monitor (default: all)
+            update_interval_seconds: Seconds between updates (default: 300 = 5 minutes)
+        """
+        import time
+        import signal
+        
+        if symbols is None:
+            symbols = STOCK_SYMBOLS
+
+        logger.info("\n" + "="*80)
+        logger.info("🔴 REAL-TIME MONITORING MODE STARTED")
+        logger.info(f"Update interval: {update_interval_seconds} seconds")
+        logger.info(f"Monitoring {len(symbols)} stocks")
+        logger.info("="*80)
+
+        # Flag for graceful shutdown
+        monitoring = True
+        
+        def signal_handler(sig, frame):
+            nonlocal monitoring
+            logger.info("\n⏹ Stopping real-time monitoring...")
+            monitoring = False
+
+        signal.signal(signal.SIGINT, signal_handler)
+
+        iteration = 0
+        try:
+            while monitoring:
+                iteration += 1
+                logger.info(f"\n{'='*80}")
+                logger.info(f"Update #{iteration} - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+                logger.info(f"{'='*80}")
+                
+                results = []
+                for symbol in symbols:
+                    # Always use force_refresh=True in real-time mode for fresh data
+                    result = self.analyze_stock(symbol, force_refresh=True)
+                    results.append(result)
+
+                # Print quick summary after each update
+                self._print_realtime_summary(results, iteration)
+
+                # Wait for next update
+                if monitoring:
+                    logger.info(f"\n⏳ Next update in {update_interval_seconds} seconds...")
+                    time.sleep(update_interval_seconds)
+
+        except KeyboardInterrupt:
+            logger.info("\n⏹ Real-time monitoring stopped by user")
+        except Exception as e:
+            logger.error(f"Error in real-time monitoring: {str(e)}", exc_info=True)
+        finally:
+            logger.info("\n" + "="*80)
+            logger.info("🔴 REAL-TIME MONITORING MODE ENDED")
+            logger.info("="*80 + "\n")
+
+    def _print_realtime_summary(self, results: list, iteration: int):
+        """Print quick summary of real-time signals"""
+        buy_signals = []
+        sell_signals = []
+        hold_signals = []
+
+        for result in results:
+            if "error" not in result:
+                signal = result.get('final_signal', {}).get('signal', 'HOLD')
+                symbol = result.get('symbol', 'Unknown')
+                confidence = result.get('final_signal', {}).get('confidence', 0)
+                
+                if signal == "BUY":
+                    buy_signals.append(f"{symbol} ({confidence:.2%})")
+                elif signal == "SELL":
+                    sell_signals.append(f"{symbol} ({confidence:.2%})")
+                else:
+                    hold_signals.append(f"{symbol} ({confidence:.2%})")
+
+        logger.info("\n📊 REAL-TIME SIGNAL SUMMARY:")
+        logger.info(f"  📈 BUY:  {', '.join(buy_signals) if buy_signals else 'None'}")
+        logger.info(f"  📉 SELL: {', '.join(sell_signals) if sell_signals else 'None'}")
+        logger.info(f"  ⏸ HOLD: {', '.join(hold_signals) if hold_signals else 'None'}")
+
     def analyze_multiple_stocks(self, symbols: list = None) -> list:
         """
         Analyze multiple stocks
@@ -361,9 +451,9 @@ def main():
     parser = argparse.ArgumentParser(description='Technical Indicator Bot')
     parser.add_argument(
         '--mode',
-        choices=['analyze', 'train', 'dashboard'],
+        choices=['analyze', 'train', 'dashboard', 'realtime'],
         default='analyze',
-        help='Operation mode'
+        help='Operation mode: analyze (one-time), realtime (continuous), train, or dashboard'
     )
     parser.add_argument(
         '--symbol',
@@ -394,6 +484,19 @@ def main():
             results = bot.analyze_multiple_stocks()
 
         bot.print_report(results)
+
+    elif args.mode == 'realtime':
+        # Real-time monitoring mode - continuously fetch fresh data and update signals
+        bot = TechnicalIndicatorBot()
+        
+        if args.symbol:
+            symbols = [args.symbol]
+        elif args.symbols:
+            symbols = args.symbols
+        else:
+            symbols = None
+        
+        bot.monitor_realtime(symbols=symbols, update_interval_seconds=300)
 
     elif args.mode == 'train':
         logger.info("\nStarting model training...")

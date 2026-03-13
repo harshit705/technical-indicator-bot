@@ -16,8 +16,10 @@ This system helps traders make better decisions by combining professional-grade 
 
 ✅ **Intelligent Signal Generation**
 - Multi-factor signal scoring (EMA, MACD, RSI, Volume, Price Action)
-- Confidence breakdown for each signal
+- Detailed signal reasoning with specific indicator explanations
+- Confidence breakdown for each signal (0-100%)
 - Rule-based + AI hybrid approach
+- Stale data detection with automatic warnings
 
 ✅ **Risk Management**
 - Automatic stop loss & take profit calculation using ATR
@@ -50,7 +52,7 @@ This system helps traders make better decisions by combining professional-grade 
 ✅ **Enterprise Grade**
 - Production-ready Flask application
 - Comprehensive logging and error handling
-- Data caching with 4-hour TTL
+- Smart caching with 5-minute TTL for real-time signals
 - Cloud-ready, scalable architecture
 
 ---
@@ -88,12 +90,33 @@ Select a stock symbol and view real-time analysis with buy/sell signals.
 ## Alternative: Command-Line Analysis
 
 ```bash
-# Analyze all stocks
+# One-time analysis of all stocks
 python main.py --mode analyze
 
 # Analyze specific stock
 python main.py --mode analyze --symbol RELIANCE.NS
+
+# REAL-TIME MONITORING: Continuous updates every 5 minutes with fresh data
+python main.py --mode realtime
+
+# Real-time monitoring for specific stocks
+python main.py --mode realtime --symbol RELIANCE.NS TCS.NS
 ```
+
+### Real-Time Monitoring Mode ✅ NEW
+
+The **realtime mode** automatically fetches fresh data every 5 minutes and updates signals dynamically. Perfect for day traders and active monitoring.
+
+```bash
+python main.py --mode realtime
+```
+
+Features:
+- ✅ Fresh data every 5 minutes (not cached)
+- ✅ Signals update automatically as new data arrives
+- ✅ Handles market hours continuously
+- ✅ Professional signal scoring with dynamic confidence
+- ✅ Graceful shutdown with Ctrl+C
 
 ---
 
@@ -176,16 +199,38 @@ Alpha Vantage API → Data Fetcher → Technical Indicators → Signal Engine �
 
 **Get Stock Analysis**
 ```
-GET /api/analyze/<symbol>
-Example: /api/analyze/RELIANCE.NS
+GET /api/stock/<symbol>
+Example: /api/stock/RELIANCE.NS
 
 Response:
 {
+  "status": "success",
   "symbol": "RELIANCE.NS",
-  "price": 2890.50,
-  "signal": "BUY",
-  "confidence": 0.85,
+  "timestamp": "2026-03-13T14:30:45",
+  "signal": {
+    "type": "BUY",
+    "confidence": 85.0
+  },
+  "signal_details": {
+    "rule_based": {
+      "signal": "BUY",
+      "buy_score": 3,
+      "sell_score": 0,
+      "confidence": 85.0,
+      "reasons": [
+        "Golden Cross: EMA20 > EMA50",
+        "RSI oversold condition",
+        "MACD bullish momentum"
+      ]
+    }
+  },
+  "data_freshness": {
+    "is_fresh": true,
+    "age_hours": 0.5,
+    "stale_warning": null
+  },
   "indicators": {
+    "close": 2890.50,
     "rsi": 65.5,
     "ema_20": 2850.25,
     "ema_50": 2800.50,
@@ -238,7 +283,7 @@ The system uses **Alpha Vantage API** for enhanced data analysis and real-time m
    ALPHA_VANTAGE_API_KEY=your_api_key_here
    FLASK_ENV=production
    LOG_LEVEL=INFO
-   CACHE_TTL_HOURS=4
+   CACHE_TTL_MINUTES=5
    ```
 
 3. **Replace API Key**
@@ -315,9 +360,18 @@ CACHE_TTL_HOURS=4
 
 ### Confidence Levels
 
-- **0.85-1.0**: Strong signal - Multiple indicators aligned
-- **0.70-0.84**: Good signal - Most indicators aligned
-- **Below 0.70**: Weak signal - Use with caution
+- **80-100%**: Strong signal - Multiple indicators aligned
+- **60-79%**: Good signal - Most indicators aligned  
+- **50-59%**: Moderate signal - Mixed indicator signals
+- **Below 50%**: Weak signal - Use with caution or hold
+
+### Signal Reasoning
+
+Each signal includes detailed reasoning with:
+- ✅ Specific indicator conditions that triggered the signal
+- ✅ Human-readable explanations (e.g., "Golden Cross: EMA20 > EMA50")
+- ✅ Data freshness status and age
+- ✅ ⚠️ Stale data warnings if market data is >48 hours old
 
 ### Decision Making
 
@@ -419,13 +473,13 @@ python ai/train.py
 |--------|---------|
 | **Stocks Supported** | 8 NSE stocks (configurable) |
 | **Technical Indicators** | 5 industry-standard indicators |
-| **Data Refresh** | Real-time with 4-hour cache |
-| **API Endpoints** | 5 endpoints |
+| **Data Refresh** | Real-time with 5-minute cache + freshness validation |
+| **API Endpoints** | 6+ endpoints with detailed signal breakdown |
 | **Target Timeframe** | Intraday to Swing trading |
 | **Accuracy** | 70-80% (ML-based validation) |
 | **Dependencies** | Python 3.8+ |
 | **Dashboard** | Flask + Chart.js |
-| **Database** | In-memory cache (JSON files) |
+| **Database** | In-memory cache (JSON files) with freshness checking |
 
 ---
 
@@ -472,9 +526,16 @@ For issues, feature requests, or integration:
 
 ## Version & Status
 
-- **Version:** 1.0.0
-- **Last Updated:** February 2026
+- **Version:** 1.1.0 (Bug fixes & enhancements)
+- **Last Updated:** March 2026
 - **Status:** ✅ Production Ready
+- **Recent Updates:**
+  - ✅ FIX: Data freshness validation & stale data warnings
+  - ✅ FIX: Signal reasoning always populated (no "No reasons" messages)
+  - ✅ FIX: Confidence scale normalized to 0-100%
+  - ✅ FIX: Chart limited to 90 days for better visualization
+  - ✅ FEATURE: Live price fetching with fallback to historical
+  - ✅ FEATURE: Data age tracking in API responses
 - **License:** Proprietary - All rights reserved
 
 ---
